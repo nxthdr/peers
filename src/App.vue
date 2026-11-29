@@ -1,63 +1,420 @@
 <template>
-  <header>
-  </header>
+  <AppHeader />
 
-  <main>
-    <h1>Peers</h1>
-    <p>Number of peers: {{ peers.length }}</p>
-    <input v-model="filterInput" placeholder="Filter peers" />
-    <p><br /></p>
-    <table class="table">
-    <tbody>
-      <tr v-for="peer in filteredPeers">
-        <td>{{ countryFlag(peer.country) }}</td>
-        <td>{{ peer.asn }}</td>
-        <td>{{ peer.asname }}</td>
-      </tr>
-    </tbody>
-  </table>
+  <main class="page">
+    <section class="hero">
+      <p class="eyebrow">AS215011 · live BGP data</p>
+      <h1>Who we peer with</h1>
+      <p class="lead">
+        Every network that sends routes to AS215011, read from the routing state our
+        <a href="https://github.com/nxthdr/risotto" target="_blank" rel="noopener">BMP collector</a>
+        rebuilds in ClickHouse. Current routes only: a network appears as soon as it
+        announces a route to us, and disappears when it withdraws them.
+      </p>
+
+      <dl class="stats" aria-live="polite">
+        <div class="stat">
+          <dt>Networks</dt>
+          <dd>{{ loading ? '—' : fmt(visiblePeers.length) }}</dd>
+        </div>
+        <div class="stat">
+          <dt>Routes</dt>
+          <dd>{{ loading ? '—' : fmtShort(totalRoutes) }}</dd>
+        </div>
+        <div class="stat">
+          <dt>Locations</dt>
+          <dd>{{ loading ? '—' : cities.length }}</dd>
+        </div>
+        <div class="stat">
+          <dt>BMP routers</dt>
+          <dd>{{ loading ? '—' : routers }}</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section v-if="error" class="notice notice-error" role="alert">
+      <strong>Could not load the routing state.</strong>
+      <span>{{ error }}</span>
+      <button class="btn" @click="load">Retry</button>
+    </section>
+
+    <section v-if="!error" class="locations" aria-label="Where AS215011 receives routes">
+      <h2 class="section-title">Where we receive routes</h2>
+      <div class="location-grid">
+        <template v-if="loading">
+          <div v-for="i in 4" :key="i" class="location-card skeleton" />
+        </template>
+        <button
+          v-for="loc in locations"
+          v-else
+          :key="loc.name"
+          class="location-card"
+          :class="{ active: locationFilter === loc.name }"
+          :aria-pressed="locationFilter === loc.name"
+          @click="locationFilter = locationFilter === loc.name ? '' : loc.name"
+        >
+          <span class="location-head">
+            <span class="location-name">{{ loc.name }}</span>
+            <span class="badge" :class="`badge-${loc.kind}`">{{ kindLabel[loc.kind] }}</span>
+          </span>
+          <span class="location-cities">{{ loc.cities.join(' · ') || 'Unknown location' }}</span>
+          <span class="location-count">
+            <strong>{{ fmt(loc.peers) }}</strong> {{ loc.peers === 1 ? 'network' : 'networks' }}
+            <span class="muted">· {{ fmtShort(loc.routes) }} routes</span>
+          </span>
+        </button>
+      </div>
+    </section>
+
+    <section v-if="!error" class="peers" aria-label="Networks">
+      <div class="toolbar">
+        <label class="search">
+          <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16"><path fill="currentColor" d="M8.5 3a5.5 5.5 0 0 1 4.38 8.82l3.65 3.65a.75.75 0 1 1-1.06 1.06l-3.65-3.65A5.5 5.5 0 1 1 8.5 3m0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8"/></svg>
+          <span class="sr-only">Search networks</span>
+          <input v-model.trim="search" type="search" placeholder="Search by name, ASN or country code" />
+        </label>
+        <div class="segmented" role="group" aria-label="Session type">
+          <button
+            v-for="k in kinds"
+            :key="k.value"
+            :class="{ active: kindFilter === k.value }"
+            :aria-pressed="kindFilter === k.value"
+            @click="kindFilter = k.value"
+          >{{ k.label }}</button>
+        </div>
+        <p class="result-count">
+          <template v-if="!loading">
+            {{ fmt(filteredPeers.length) }} of {{ fmt(visiblePeers.length) }}
+            <button v-if="locationFilter" class="chip chip-clear" @click="locationFilter = ''">
+              {{ locationFilter }} <span aria-hidden="true">×</span><span class="sr-only">Clear location filter</span>
+            </button>
+          </template>
+        </p>
+      </div>
+
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th class="col-network">
+                <button class="sort" @click="sortBy('name')">Network <SortIcon :active="sortKey === 'name'" :dir="sortDir" /></button>
+              </th>
+              <th class="col-asn">
+                <button class="sort" @click="sortBy('asn')">ASN <SortIcon :active="sortKey === 'asn'" :dir="sortDir" /></button>
+              </th>
+              <th class="col-routes">
+                <button class="sort" @click="sortBy('routes')">Routes <SortIcon :active="sortKey === 'routes'" :dir="sortDir" /></button>
+              </th>
+              <th class="col-seen">Seen at</th>
+              <th class="col-toggle"><span class="sr-only">Details</span></th>
+            </tr>
+          </thead>
+          <tbody v-if="loading">
+            <tr v-for="i in 8" :key="i" class="row-skeleton">
+              <td colspan="5"><span class="skeleton-line" /></td>
+            </tr>
+          </tbody>
+          <tbody v-else-if="filteredPeers.length === 0">
+            <tr><td colspan="5" class="empty">No network matches these filters.</td></tr>
+          </tbody>
+          <tbody v-else>
+            <template v-for="peer in pagedPeers" :key="peer.asn">
+              <tr
+                class="row"
+                :class="{ open: expanded === peer.asn }"
+                tabindex="0"
+                :aria-expanded="expanded === peer.asn"
+                @click="toggle(peer.asn)"
+                @keydown.enter.prevent="toggle(peer.asn)"
+                @keydown.space.prevent="toggle(peer.asn)"
+              >
+                <td class="col-network">
+                  <span class="flag" :title="peer.country || 'Unknown country'">{{ countryFlag(peer.country) }}</span>
+                  <span class="network-name">{{ peer.label }}</span>
+                  <span v-if="peer.private" class="badge badge-muted">private ASN</span>
+                </td>
+                <td class="col-asn mono">{{ peer.asn }}</td>
+                <td class="col-routes">
+                  <span class="mono">{{ fmt(peer.routes) }}</span>
+                  <span class="family-bar" :title="`IPv4 ${fmt(peer.ipv4)} · IPv6 ${fmt(peer.ipv6)}`">
+                    <span class="family-v4" :style="{ width: pct(peer.ipv4, peer.routes) }" />
+                    <span class="family-v6" :style="{ width: pct(peer.ipv6, peer.routes) }" />
+                  </span>
+                </td>
+                <td class="col-seen">
+                  <span v-for="s in peer.seenAt" :key="s.name" class="chip" :class="`chip-${s.kind}`">{{ s.name }}</span>
+                </td>
+                <td class="col-toggle">
+                  <svg class="chevron" aria-hidden="true" viewBox="0 0 20 20" width="16" height="16"><path fill="currentColor" d="M7.2 4.7a.75.75 0 0 1 1.06 0l4.77 4.77a.75.75 0 0 1 0 1.06l-4.77 4.77a.75.75 0 1 1-1.06-1.06L11.44 10 7.2 5.76a.75.75 0 0 1 0-1.06"/></svg>
+                </td>
+              </tr>
+              <tr v-if="expanded === peer.asn" class="details">
+                <td colspan="5">
+                  <div class="details-grid">
+                    <div>
+                      <h3>Routes</h3>
+                      <p><span class="mono">{{ fmt(peer.ipv4) }}</span> IPv4 · <span class="mono">{{ fmt(peer.ipv6) }}</span> IPv6</p>
+                      <p class="muted">
+                        Country: {{ peer.country ? `${countryFlag(peer.country)} ${peer.country}` : 'unknown' }}
+                        (most common among the prefixes it originates)
+                      </p>
+                    </div>
+                    <div>
+                      <h3>BGP sessions</h3>
+                      <ul class="sessions">
+                        <li v-for="s in peer.sessionDetails" :key="s.key">
+                          <span class="chip" :class="`chip-${s.kind}`">{{ s.name }}</span>
+                          <span>{{ s.router }}<template v-if="s.city"> · {{ s.city }}</template></span>
+                          <span class="mono">{{ fmt(s.routes) }}</span>
+                          <span class="muted">{{ s.how }}</span>
+                        </li>
+                      </ul>
+                    </div>
+                    <div>
+                      <h3>Look up</h3>
+                      <p class="links">
+                        <a :href="`https://bgp.tools/as/${peer.asn}`" target="_blank" rel="noopener">bgp.tools</a>
+                        <a :href="`https://www.peeringdb.com/asn/${peer.asn}`" target="_blank" rel="noopener">PeeringDB</a>
+                        <a :href="`https://stat.ripe.net/AS${peer.asn}`" target="_blank" rel="noopener">RIPEstat</a>
+                      </p>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <div v-if="!loading && filteredPeers.length > pagedPeers.length" class="more">
+        <button class="btn" @click="limit += PAGE">Show more ({{ fmt(filteredPeers.length - pagedPeers.length) }} left)</button>
+      </div>
+    </section>
+
+    <section class="method">
+      <details>
+        <summary>How this page is built</summary>
+        <p>
+          BIRD routers stream their routes over BMP to
+          <a href="https://github.com/nxthdr/risotto" target="_blank" rel="noopener">Risotto</a>, which
+          forwards them to ClickHouse. ClickHouse keeps the latest version of each route
+          (<code>bmp.rib</code>), and <code>bmp.rib_current</code> returns the routes the routers currently
+          hold. A network is listed when it is the first AS of the path of at least one current route: the
+          neighbor that sent it, directly or through an IXP route server. The data is public; run the same
+          query yourself:
+        </p>
+        <pre class="code"><code>{{ querySample }}</code></pre>
+      </details>
+    </section>
   </main>
+
+  <footer class="footer">
+    <span>© nxthdr · data in the public domain</span>
+    <span class="footer-links">
+      <a href="https://nxthdr.dev" target="_blank" rel="noopener">nxthdr.dev</a>
+      <a href="https://docs.nxthdr.dev" target="_blank" rel="noopener">Docs</a>
+      <a href="https://github.com/nxthdr/peers" target="_blank" rel="noopener">Source</a>
+    </span>
+  </footer>
 </template>
 
 <script setup lang="ts">
-  import { ref, computed } from 'vue'
-  interface Peer {
-    asn: string;
-    asname: string;
-    country: string;
-  }
+import { computed, onMounted, ref, watch } from 'vue'
+import AppHeader from './components/AppHeader.vue'
+import SortIcon from './components/SortIcon.vue'
+import { fetchCountries, fetchPeers, type PeerRow } from './api'
+import { isPrivateAsn, PRIVATE_ASN_NAMES, routerOf, sessionOf, type SessionKind } from './topology'
 
-  function countryFlag(code: string): string {
-    if (!code || code.length !== 2) return '';
-    return String.fromCodePoint(...[...code.toUpperCase()].map(c => 0x1F1E6 + c.charCodeAt(0) - 65));
-  }
-  const peers = ref<Peer[]>([]);
-  const filterInput = ref<string>('');
+const PAGE = 100
 
-  fetch('https://clickhouse.nxthdr.dev?user=read&password=read', {
-        method: 'POST',
-        body: `
-          WITH as_path[1] as asn
-          SELECT
-            asn,
-            dictGet('ipinfo.asn_to_name', 'as_name', asn) AS asname,
-            any(country_asn(peer_addr, 'country')) AS country
-          FROM bmp.updates
-          WHERE asn != 0 AND time_received_ns >= subtractHours(now(), 24)
-          GROUP BY asn
-          ORDER BY asn
-          FORMAT Json
-        `,
+interface SessionDetail {
+  key: string
+  name: string
+  kind: SessionKind
+  router: string
+  city: string
+  how: string
+  routes: number
+}
+
+interface Peer extends PeerRow {
+  /** '' until the countries are loaded, or when unknown */
+  country: string
+  label: string
+  private: boolean
+  kinds: Set<SessionKind>
+  seenAt: { name: string; kind: SessionKind }[]
+  sessionDetails: SessionDetail[]
+}
+
+interface Location {
+  name: string
+  kind: SessionKind
+  cities: string[]
+  peers: number
+  routes: number
+}
+
+const kindLabel: Record<SessionKind, string> = { ixp: 'IXP', transit: 'Transit', internal: 'Internal' }
+const kinds = [
+  { value: '', label: 'All' },
+  { value: 'ixp', label: 'IXP' },
+  { value: 'transit', label: 'Transit' },
+] as const
+
+const rows = ref<PeerRow[]>([])
+const countries = ref(new Map<number, string>())
+const loading = ref(true)
+const error = ref('')
+const search = ref('')
+const kindFilter = ref<'' | 'ixp' | 'transit'>('')
+const locationFilter = ref('')
+const sortKey = ref<'name' | 'asn' | 'routes'>('routes')
+const sortDir = ref<'asc' | 'desc'>('desc')
+const expanded = ref<number | null>(null)
+const limit = ref(PAGE)
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    // The countries come separately: the list does not wait for them
+    fetchCountries()
+      .then((c) => (countries.value = c))
+      .catch(() => {})
+    rows.value = await fetchPeers()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(load)
+
+const peers = computed<Peer[]>(() =>
+  rows.value.map((r) => {
+    const sessionDetails: SessionDetail[] = r.sessions
+      .map(([routerAddr, neighbor, routes]) => {
+        const s = sessionOf(neighbor)
+        const router = routerOf(routerAddr)
+        const direct = neighbor === r.asn
+        return {
+          key: `${routerAddr}-${neighbor}`,
+          name: s.name,
+          kind: s.kind,
+          router: router.name,
+          city: router.city,
+          routes,
+          how: direct
+            ? s.kind === 'transit'
+              ? 'direct session (upstream)'
+              : 'direct session'
+            : `via route server AS${neighbor}`,
+        }
       })
-      .then(response => response.json())
-      .then(response => { response.data.forEach((peer: { asn: string, asname: string, country: string }) => {
-        peers.value.push(peer) })
-      });
+      .sort((a, b) => a.name.localeCompare(b.name) || a.city.localeCompare(b.city))
+    const seen = new Map<string, SessionKind>()
+    for (const s of sessionDetails) seen.set(s.name, s.kind)
+    const priv = isPrivateAsn(r.asn)
+    return {
+      ...r,
+      country: countries.value.get(r.asn) ?? '',
+      label: r.name || PRIVATE_ASN_NAMES[r.asn] || (priv ? 'Private ASN' : `AS${r.asn}`),
+      private: priv,
+      kinds: new Set(sessionDetails.map((s) => s.kind)),
+      seenAt: [...seen].map(([name, kind]) => ({ name, kind })),
+      sessionDetails,
+    }
+  }),
+)
 
-  const filteredPeers = computed(() => {
-    return peers.value.filter((peer) => {
-      if (!filterInput.value) return true;
-      return peer.asn == filterInput.value || peer.asname.toLowerCase().includes(filterInput.value.toLowerCase());
-    } )
+// Networks seen only on internal sessions (nxthdr's own core) are not peers
+const visiblePeers = computed(() => peers.value.filter((p) => [...p.kinds].some((k) => k !== 'internal')))
+
+const totalRoutes = computed(() => visiblePeers.value.reduce((n, p) => n + p.routes, 0))
+
+// One card per IXP or transit provider: its cities, and the networks seen there
+const locations = computed<Location[]>(() => {
+  const m = new Map<string, { kind: SessionKind; cities: Set<string>; peers: number; routes: number }>()
+  for (const p of visiblePeers.value) {
+    for (const seen of p.seenAt) {
+      if (seen.kind === 'internal') continue
+      const loc = m.get(seen.name) ?? { kind: seen.kind, cities: new Set<string>(), peers: 0, routes: 0 }
+      loc.peers += 1
+      for (const s of p.sessionDetails) {
+        if (s.name !== seen.name) continue
+        loc.routes += s.routes
+        if (s.city) loc.cities.add(s.city)
+      }
+      m.set(seen.name, loc)
+    }
+  }
+  return [...m]
+    .map(([name, l]) => ({ name, kind: l.kind, cities: [...l.cities].sort(), peers: l.peers, routes: l.routes }))
+    .sort((a, b) => (a.kind === b.kind ? b.peers - a.peers : a.kind === 'ixp' ? -1 : 1))
+})
+
+// Routers that sent routes from a peer (internal sessions left out)
+const routers = computed(
+  () => new Set(visiblePeers.value.flatMap((p) => p.sessionDetails.filter((s) => s.kind !== 'internal').map((s) => s.router))).size,
+)
+
+const cities = computed(() => [...new Set(locations.value.flatMap((l) => l.cities))])
+
+const filteredPeers = computed(() => {
+  const q = search.value.toLowerCase().replace(/^as(?=\d)/, '')
+  const list = visiblePeers.value.filter((p) => {
+    if (kindFilter.value && !p.kinds.has(kindFilter.value)) return false
+    if (locationFilter.value && !p.seenAt.some((s) => s.name === locationFilter.value)) return false
+    if (!q) return true
+    return (
+      String(p.asn).startsWith(q) ||
+      p.label.toLowerCase().includes(q) ||
+      (q.length === 2 && p.country.toLowerCase() === q)
+    )
   })
+  const dir = sortDir.value === 'asc' ? 1 : -1
+  return list.sort((a, b) => {
+    if (sortKey.value === 'name') return dir * a.label.localeCompare(b.label)
+    if (sortKey.value === 'asn') return dir * (a.asn - b.asn)
+    return dir * (a.routes - b.routes) || a.asn - b.asn
+  })
+})
+
+const pagedPeers = computed(() => filteredPeers.value.slice(0, limit.value))
+watch([search, kindFilter, locationFilter, sortKey, sortDir], () => (limit.value = PAGE))
+
+function sortBy(key: 'name' | 'asn' | 'routes') {
+  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
+  else {
+    sortKey.value = key
+    sortDir.value = key === 'routes' ? 'desc' : 'asc'
+  }
+}
+
+function toggle(asn: number) {
+  expanded.value = expanded.value === asn ? null : asn
+}
+
+
+const nf = new Intl.NumberFormat('en-US')
+const nfShort = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+const fmt = (n: number) => nf.format(n)
+const fmtShort = (n: number) => nfShort.format(n)
+const pct = (part: number, total: number) => `${total ? (100 * part) / total : 0}%`
+
+function countryFlag(code: string): string {
+  if (!code || code.length !== 2) return '🏳️'
+  return String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65))
+}
+
+const querySample = `curl 'https://clickhouse.nxthdr.dev?user=read&password=read' --data-binary "
+SELECT as_path[1] AS asn,
+       dictGet('ipinfo.asn_to_name', 'as_name', asn) AS name,
+       count() AS routes
+FROM bmp.rib_current
+WHERE is_post_policy AND NOT stale AND asn != 0
+GROUP BY asn ORDER BY routes DESC
+FORMAT PrettyCompact"`
 </script>
