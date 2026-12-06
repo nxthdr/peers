@@ -25,10 +25,12 @@ const IXP_FRA01: Router = { name: 'ixpfra01', city: 'Frankfurt' }
 export const ROUTERS: Record<string, Router> = {
   '2a0c:9a40:1072::756': IXP_AMS01,
   '2001:7f8:13::a521:5011:1': IXP_AMS01,
+  '2a06:de00:50:ffff:beef::1': IXP_AMS01, // WireGuard tunnel to the core (BMP source since 2026-12)
   '2a0c:9a40:1072::768': IXP_AMS02,
   '2001:7f8:13::a500:9434:1': IXP_AMS02,
   '2a00:a4c0:2:1::143': IXP_CDG01,
   '2001:7f8:54::2:198': IXP_CDG01,
+  '2a06:de00:50:ffff:babe::1': IXP_CDG01, // WireGuard tunnel to the core (since 2026-12-06)
   '2a00:a4c0:2:1::144': IXP_CDG02,
   '2001:7f8:54::2:200': IXP_CDG02,
   '2a0c:9a40:1::538': IXP_FRA01,
@@ -56,7 +58,11 @@ export const ROUTERS: Record<string, Router> = {
 export const SESSIONS: Record<number, Session> = {
   51706: { name: 'France-IX', kind: 'ixp' },
   47498: { name: 'FogIXP', kind: 'ixp' },
+  34307: { name: 'NL-ix', kind: 'ixp' },
+  202409: { name: 'LocIX', kind: 'ixp' },
+  13335: { name: 'Cloudflare', kind: 'ixp' },
   34927: { name: 'iFog', kind: 'transit' },
+  6939: { name: 'Hurricane Electric', kind: 'transit' },
   64515: { name: 'Vultr', kind: 'transit', note: 'AS20473' },
   65000: { name: 'nxthdr core', kind: 'internal' },
 }
