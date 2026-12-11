@@ -48,7 +48,7 @@ export const ROUTERS: Record<string, Router> = {
   '2001:19f0:6001:5ee:5400:6ff:feba:e35a': { name: 'vltlax01', city: 'Los Angeles' },
   '2001:19f0:9003:709:5400:6ff:feba:e3a0': { name: 'vltmia01', city: 'Miami' },
   '2401:c080:1000:5950:5400:6ff:feba:e35d': { name: 'vltnrt01', city: 'Tokyo' },
-  '2001:19f0:b800:2142:5400:6ff:feba:e39f': { name: 'vltsao01', city: 'São Paulo' },
+  '2001:19f0:b800:2b75:5400:7ff:fe28:a55a': { name: 'vltsao01', city: 'São Paulo' },
   '2401:c080:1400:7754:5400:6ff:fe04:2a96': { name: 'vltsgp01', city: 'Singapore' },
   '2a05:f480:2000:1444:5400:6ff:feba:e360': { name: 'vltsto01', city: 'Stockholm' },
   '2401:c080:1800:42dd:5400:6ff:feba:e35e': { name: 'vltsyd01', city: 'Sydney' },
