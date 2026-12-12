@@ -1,7 +1,8 @@
 // Labels for the BMP routers and BGP sessions of AS215011. Routers and sessions
 // missing from these maps are still shown, with their raw address or ASN.
 
-export type SessionKind = 'ixp' | 'transit' | 'internal'
+/** 'unknown': a session missing from SESSIONS, so its kind is not known */
+export type SessionKind = 'ixp' | 'transit' | 'internal' | 'unknown'
 
 export interface Router {
   name: string
@@ -78,7 +79,7 @@ export function routerOf(addr: string): Router {
 }
 
 export function sessionOf(asn: number): Session {
-  return SESSIONS[asn] ?? { name: `AS${asn}`, kind: 'ixp' }
+  return SESSIONS[asn] ?? { name: `AS${asn}`, kind: 'unknown' }
 }
 
 export function isPrivateAsn(asn: number): boolean {

@@ -1,7 +1,7 @@
 // Queries the BMP routing state of AS215011 (bmp.rib_current) through the public,
 // read-only ClickHouse endpoint.
 
-const ENDPOINT = 'https://clickhouse.nxthdr.dev?user=read&password=read'
+export const ENDPOINT = 'https://clickhouse.nxthdr.dev?user=read&password=read'
 
 export interface PeerRow {
   /** First AS of the path: the neighbor that sent the route to AS215011 */
@@ -16,7 +16,7 @@ export interface PeerRow {
 
 // Current, post-policy routes only: stale routes (session lost) are left out.
 // One row per neighbor AS, with its routes per BGP session.
-const PEERS_SQL = `
+export const PEERS_SQL = `
 SELECT
   asn,
   dictGet('ipinfo.asn_to_name', 'as_name', asn) AS name,
@@ -58,10 +58,13 @@ WHERE c != ''
 GROUP BY asn
 FORMAT JSON`
 
+const TIMEOUT_MS = 20_000
+
 async function query<T>(sql: string): Promise<T[]> {
   const response = await fetch(ENDPOINT, {
     method: 'POST',
     body: sql,
+    signal: AbortSignal.timeout(TIMEOUT_MS),
   })
   if (!response.ok) {
     throw new Error(`ClickHouse returned ${response.status}: ${(await response.text()).slice(0, 200)}`)

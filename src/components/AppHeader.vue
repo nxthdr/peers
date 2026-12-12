@@ -10,9 +10,9 @@
         <span class="brand-page">peers</span>
       </a>
       <nav class="header-nav" aria-label="Main">
-        <a href="https://nxthdr.dev" class="header-link">Platform</a>
         <a href="https://docs.nxthdr.dev/docs" target="_blank" rel="noopener" class="header-link">Docs</a>
         <a href="https://blog.nxthdr.dev" target="_blank" rel="noopener" class="header-link">Blog</a>
+        <a href="https://nxthdr.dev/about" class="header-link">About</a>
       </nav>
     </div>
   </header>
